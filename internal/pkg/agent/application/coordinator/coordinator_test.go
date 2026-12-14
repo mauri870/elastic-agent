@@ -1531,6 +1531,108 @@ exporters:
 	}
 }
 
+// Test_Coordinator_OTelManagerReceivesStreamsUnit verifies that a unit in the streams section of the
+// configuration is compiled, merged with the collector configuration around it and handed to the OTel
+// manager, and that a unit that does not compile is a configuration error that leaves the manager alone.
+func Test_Coordinator_OTelManagerReceivesStreamsUnit(t *testing.T) {
+	const unit = `
+streams:
+  sources:
+    - id: app-logs
+      type: file
+      supported_telemetry: [logs]
+      config:
+        - name: include
+          value: [/var/log/app/*.log]
+  destinations:
+    - id: console
+      type: debug
+      supported_telemetry: [logs]
+  pipelines:
+    - id: main
+      supported_telemetry: [logs]
+      config:
+        - name: sources
+          value: [app-logs]
+        - name: routes
+          value:
+            - destinations: [console]
+`
+	const surrounding = `
+outputs:
+  default:
+    type: elasticsearch
+    hosts: ["localhost:9200"]
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+`
+	newCoordinator := func(t *testing.T, otelMgr OTelManager) *Coordinator {
+		t.Helper()
+		pathstest.SetConfig(t, t.TempDir())
+		require.NoError(t, os.WriteFile(paths.ConfigFile(), []byte(""), 0o644))
+
+		fakeCaps := &fakeCapabilities{}
+		fakeCaps.On("AllowFleetOverride").Maybe().Return(true)
+		platform := component.PlatformDetail{Platform: component.Platform{OS: component.Container}}
+		specs, err := component.NewRuntimeSpecs(platform, nil)
+		require.NoError(t, err)
+
+		return &Coordinator{
+			logger:           logp.NewLogger("testing"),
+			agentInfo:        &info.AgentInfo{},
+			vars:             emptyVars(t),
+			ast:              emptyAST(t),
+			caps:             fakeCaps,
+			runtimeMgr:       &fakeRuntimeManager{},
+			otelMgr:          otelMgr,
+			secretMarkerFunc: testSecretMarkerFunc,
+			specs:            specs,
+		}
+	}
+
+	t.Run("the compiled unit is merged with the collector configuration around it", func(t *testing.T) {
+		var received *confmap.Conf
+		coord := newCoordinator(t, &fakeOTelManager{
+			updateCollectorCallback: func(update otelmanager.ConfigUpdate) error {
+				received = update.CollectorConfig
+				return nil
+			},
+		})
+
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		require.NoError(t, coord.processConfig(ctx, config.MustNewConfigFrom(surrounding+unit)))
+
+		require.NotNil(t, received, "OTel manager should have received a configuration")
+		assert.False(t, received.IsSet("streams"), "the unit section must not reach the collector")
+		assert.True(t, received.IsSet("receivers::otlp"))
+		assert.True(t, received.IsSet("receivers::filelog/app-logs"))
+		assert.True(t, received.IsSet("exporters::debug/console"))
+		assert.True(t, received.IsSet("service::pipelines::logs/main"))
+	})
+
+	t.Run("a unit that does not compile is a configuration error", func(t *testing.T) {
+		updated := false
+		coord := newCoordinator(t, &fakeOTelManager{
+			updateCollectorCallback: func(otelmanager.ConfigUpdate) error {
+				updated = true
+				return nil
+			},
+		})
+
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		err := coord.processConfig(ctx, config.MustNewConfigFrom(surrounding+strings.Replace(unit, "type: file", "type: no-such-type", 1)))
+
+		require.ErrorContains(t, err, "the unit has errors")
+		assert.ErrorContains(t, coord.configErr, "the unit has errors")
+		assert.False(t, updated, "OTel manager should not be updated with a unit that does not compile")
+	})
+}
+
 func TestProcessConfig_TagsAreApplied(t *testing.T) {
 	tests := []struct {
 		name       string

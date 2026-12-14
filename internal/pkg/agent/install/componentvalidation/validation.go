@@ -22,6 +22,7 @@ import (
 	"github.com/elastic/elastic-agent/internal/pkg/agent/vars"
 	"github.com/elastic/elastic-agent/internal/pkg/config"
 	"github.com/elastic/elastic-agent/internal/pkg/config/operations"
+	"github.com/elastic/elastic-agent/internal/pkg/otel/streamsunit"
 	"github.com/elastic/elastic-agent/pkg/component"
 	"github.com/elastic/elastic-agent/pkg/core/logger"
 	"github.com/elastic/elastic-agent/pkg/utils"
@@ -195,7 +196,11 @@ func GetConfigWithVariables(ctx context.Context, l *logger.Logger, cfgPath strin
 	if err != nil {
 		return nil, nil, lvl, fmt.Errorf("failed to convert ast to map[string]interface{}: %w", err)
 	}
-	return m, cfg.OTel, lvl, nil
+	otelCfg, err := streamsunit.Apply(ctx, cfg.OTel, paths.Config(), l)
+	if err != nil {
+		return nil, nil, lvl, err
+	}
+	return m, otelCfg, lvl, nil
 }
 
 func getLogLevel(rawCfg *config.Config, cfgPath string) (logp.Level, error) {

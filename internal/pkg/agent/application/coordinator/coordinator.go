@@ -24,6 +24,7 @@ import (
 
 	k8sutil "github.com/elastic/elastic-agent/internal/pkg/agent/application/kubernetes"
 	otelmanager "github.com/elastic/elastic-agent/internal/pkg/otel/manager"
+	"github.com/elastic/elastic-agent/internal/pkg/otel/streamsunit"
 	"github.com/elastic/elastic-agent/internal/pkg/otel/translate"
 	"github.com/elastic/elastic-agent/internal/pkg/release"
 	"github.com/elastic/elastic-agent/pkg/backoff"
@@ -2150,7 +2151,12 @@ func (c *Coordinator) processConfig(ctx context.Context, cfg *config.Config) (er
 	// Set c.otelCfg after persisted config has been applied but before refreshComponentModel
 	// so that the OTel manager receives the correct configuration
 	if c.otelMgr != nil {
-		c.otelCfg = cfg.OTel
+		otelCfg, err := streamsunit.Apply(ctx, cfg.OTel, paths.Config(), c.logger)
+		if err != nil {
+			c.setConfigError(err)
+			return err
+		}
+		c.otelCfg = otelCfg
 	}
 
 	// perform and verify ast translation; nothing reads the inputs from cfg after this

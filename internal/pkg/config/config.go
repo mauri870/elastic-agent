@@ -62,7 +62,7 @@ func newDefaultOptions() []interface{} {
 		ucfg.VarExp,
 		ucfg.FieldMergeValues("agent"),
 		VarSkipKeys("inputs", "outputs"),
-		OTelKeys("connectors", "receivers", "processors", "exporters", "extensions", "service"),
+		OTelKeys("connectors", "receivers", "processors", "exporters", "extensions", "service", "streams"),
 	}
 }
 
